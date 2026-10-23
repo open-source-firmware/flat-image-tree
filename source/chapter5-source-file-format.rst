@@ -301,12 +301,16 @@ data-position
     :index:`external data` is used with a fixed address.
 
 data-size-unciphered
-    Size in bytes of the image's unencrypted (plaintext) data. This is
-    mandatory when the image node has a ``cipher`` sub-node (see
+    Size in bytes of the image's unencrypted (plaintext) data. In a resolved
+    FIT this is mandatory when the image node has a ``cipher`` sub-node (see
     `Cipher nodes`_): in that case ``data`` holds padded ciphertext that is
     larger than the plaintext, and the consumer uses this value to recover
-    the original data after decryption. Unlike the ``data`` properties above,
-    this property is covered by the configuration signature.
+    the original data after decryption. The producer adds this property when
+    it encrypts the data. Its presence tells a producer that the data is
+    already encrypted (for example when re-processing a resolved FIT), so an
+    authored FIT whose data is still plaintext shall not carry it. Unlike the
+    ``data`` properties above, this property is covered by the configuration
+    signature.
 
 os
     :index:`OS` name, mandatory for types "kernel". Valid OS names are:
@@ -730,6 +734,8 @@ Cipher nodes
 
 An image node may contain a ``cipher`` sub-node describing how the image data
 is encrypted, allowing a consumer that holds the right key to decrypt it.
+Unlike hash sub-nodes, the cipher sub-node is not numbered, so an image node
+has at most one.
 Encryption provides *confidentiality* for the image payload only; it does not
 provide authentication. Integrity and authenticity continue to come from the
 image hash and the configuration signature (see :ref:`chapter-security`).
@@ -742,10 +748,11 @@ image hash and the configuration signature (see :ref:`chapter-security`).
         |- iv-name-hint = "IV name"
         |- iv = [initialisation vector bytes]
 
-When the ``cipher`` sub-node is present, the image node's ``data`` (or its
-external-data equivalent) holds the *ciphertext* instead of the plaintext, and
-the image node carries a ``data-size-unciphered`` property giving the size of
-the original plaintext.
+When the ``cipher`` sub-node is present, the producer encrypts the image data.
+In the resolved FIT the image node's ``data`` (or its external-data
+equivalent) holds the *ciphertext* instead of the plaintext, and the image
+node carries a ``data-size-unciphered`` property giving the size of the
+original plaintext.
 
 Mandatory properties
 ~~~~~~~~~~~~~~~~~~~~
@@ -789,27 +796,41 @@ key-name-hint
     to a key, is consumer-defined and outside the scope of this
     specification.
 
-Optional properties
-~~~~~~~~~~~~~~~~~~~
+Conditionally mandatory properties
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 iv-name-hint
     Name of the :index:`initialisation vector` (IV) to use. Like
     ``key-name-hint`` this is only a hint used to locate the IV in the
-    consumer's trusted store. When ``iv-name-hint`` is present the ``iv``
-    property is normally omitted from the FIT, since the consumer obtains the
-    IV from its store.
+    consumer's trusted store. This is mandatory in a resolved FIT unless
+    ``iv`` is present. A producer given this property encrypts with the IV
+    it names.
 
 iv
     The raw initialisation vector, as a byte array whose length matches the
     cipher's block size (16 bytes for AES). The IV is not secret, so it may
-    be carried in the FIT. A producer given this property and no
-    ``iv-name-hint`` encrypts with exactly this IV. A producer given
-    neither property generates a fresh, random IV and stores it here.
+    be carried in the FIT. This is mandatory in a resolved FIT unless
+    ``iv-name-hint`` is present. A producer given this property encrypts with
+    exactly this IV. A producer given neither property generates a fresh,
+    random IV and stores it here.
 
-In a resolved FIT at least one of ``iv-name-hint`` or ``iv`` must be
-present, so that the consumer can obtain the IV needed to decrypt the
-data. An authored FIT may omit both, in which case the producer
-generates a random IV and records it in ``iv``.
+The two properties are alternative ways of providing the IV, and a resolved
+FIT carries at least one of them so that the consumer can obtain the IV
+needed to decrypt the data. If a ``cipher`` node carries both, ``iv`` shall
+hold the same IV that ``iv-name-hint`` names, since a consumer may take the
+IV from either property; a producer shall reject a node in which the two
+differ. An authored FIT may omit both, in which case the producer generates
+a random IV and records it in ``iv``.
+
+Two different plaintexts should not be encrypted with the same key and IV:
+with the AES-CBC algorithms above, reusing an IV reveals whether, and for how
+many 16-byte blocks, the two plaintexts start with identical data. An IV
+located through ``iv-name-hint`` is a fixed value in the consumer's store,
+shared by every image encrypted with it. For images whose content changes
+from one build to the next, a random IV generated by the producer avoids
+this. Image nodes that share a single ciphertext (see
+`Sharing encrypted image data`_) are not affected, since they use one
+combination of plaintext, key and IV.
 
 Because the ``cipher`` node is included in the configuration signature (see
 :ref:`hash_contents`), its ``algo``, ``key-name-hint``, ``iv-name-hint`` and
@@ -1032,6 +1053,10 @@ plaintext for either node. Sharing one IV explicitly, whether through the
 same ``iv-name-hint`` as here or through the same ``iv`` value, rather than
 relying on a producer-generated random IV, is what makes the shared
 ciphertext well-defined.
+
+The example's data is still plaintext, so it does not include
+``data-size-unciphered``: the producer adds it to both image nodes when it
+encrypts the data.
 
 OS Information node
 -------------------
