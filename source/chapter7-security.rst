@@ -51,6 +51,7 @@ configuration signature covers:
 - the configuration node itself (including its references to images),
 - each image node referenced by the configuration,
 - the hash sub-nodes of those images,
+- the ``cipher`` sub-nodes of those images (where present),
 - the ``dm-verity`` sub-nodes of those images (where present),
 - the OS-request sub-nodes of those images (where present), and
 - the root (``/``) node of the FIT.
@@ -92,19 +93,32 @@ data in a FIT is readable by anyone who has the FIT.
 
 Where an image payload must be kept secret, the image node may carry a
 ``cipher`` sub-node so that its data is stored encrypted. The cipher node
-records the algorithm and the hints needed to locate the key and
-initialisation vector, but never the key itself: a FIT is not a confidential
-container, so the key must be provisioned out-of-band into a trusted store
-held by the consumer. See :ref:`cipher-nodes` for the node format.
+records the algorithm, the hint needed to locate the key, and the
+initialisation vector (directly or by hint), but never the key itself: a FIT
+is not a confidential container, so the key must be provisioned out-of-band
+into a trusted store held by the consumer. See :ref:`cipher-nodes` for the
+node format.
 
 Encryption is complementary to, and independent of, the integrity scheme:
 
-- The ``cipher`` node is part of the signed node list (see
-  :ref:`hash_contents`), so the algorithm and key/IV hints are authenticated.
 - The image is encrypted before it is hashed, so the image hash covers the
   ciphertext exactly as it would cover the plaintext of an unencrypted image.
-  A consumer therefore verifies the hash against the stored (encrypted) data
-  and only then decrypts it.
+  A consumer shall therefore verify the hash against the stored (encrypted)
+  data before decrypting it.
+- Since the image hash covers only the ciphertext, the values that control
+  decryption must be protected by the configuration signature instead. The
+  ``cipher`` node is part of the signed node list (see :ref:`hash_contents`),
+  so the algorithm, the key and IV hints and any ``iv`` value are
+  authenticated. This matters most for the IV: in CBC mode the first block
+  of plaintext is the decrypted first block of ciphertext XORed with the IV,
+  so an attacker able to change the IV could alter the first 16 bytes of the
+  decrypted image at will without touching the hashed ciphertext.
+- For the same reason the configuration signature covers the image node's
+  ``data-size-unciphered`` property, whereas ``data-size`` and the other data
+  properties are excluded from it. Those properties hold or locate the hashed
+  bytes, so the image hash detects any change to them.
+  ``data-size-unciphered`` plays no part in the image hash, yet the consumer
+  relies on it to recover the plaintext from the decrypted data.
 
 Verification procedure
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -116,8 +130,8 @@ The bootloader verifies a configuration as follows:
 #. The signature covers certain FDT nodes and a region of the string table
    (see :ref:`hash_contents` below). Rebuild the list of nodes that should
    have been signed (the root node, the configuration node, each referenced
-   image node, its hash sub-nodes, any ``dm-verity`` sub-node and any
-   OS-request sub-nodes) and verify
+   image node, its hash sub-nodes, any ``cipher`` or ``dm-verity``
+   sub-node and any OS-request sub-nodes) and verify
    that the hash of those nodes
    matches the signature.
 #. For each image referenced by the configuration, compute the hash of the
@@ -468,5 +482,87 @@ Key points to note:
 The complete byte sequence (structure-block regions plus strings-block region)
 is hashed with SHA-256. The resulting digest is then signed with the RSA-2048
 private key to produce the signature ``value``.
+
+Worked example with an encrypted image
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This example shows how the configuration signature covers an encrypted image.
+It starts from the source of the first example, with one change: the kernel
+node gains a ``cipher`` sub-node (see :ref:`cipher-nodes`)::
+
+    kernel {
+        data = /incbin/("vmlinuz");
+        type = "kernel";
+        arch = "arm64";
+        os = "linux";
+        compression = "none";
+        load = <0x40000000>;
+        entry = <0x40000000>;
+        hash-1 {
+            algo = "sha256";
+        };
+        cipher {
+            algo = "aes256";
+            key-name-hint = "kernel-key";
+        };
+    };
+
+The ``cipher`` node gives neither ``iv-name-hint`` nor ``iv``, so the
+producer generates a random IV and stores it in ``iv``. The producer encrypts
+the kernel data before hashing it, so ``data`` holds the ciphertext and the
+hash ``value`` is the digest of the ciphertext. It also adds
+``data-size-unciphered`` to record the size of the plaintext. The FIT is then
+signed as in the first example, but over different data, so the signature
+node's ``value``, ``hashed-nodes`` and ``hashed-strings`` all differ from the
+ones shown there.
+
+The node list gains the cipher node:
+
+- ``/``
+- ``/configurations/conf-1``
+- ``/images/kernel``
+- ``/images/kernel/hash-1``
+- ``/images/kernel/cipher``
+- ``/images/fdt-1``
+- ``/images/fdt-1/hash-1``
+
+The other nodes are hashed as in the first example. The signed kernel node is
+hashed as follows, using the same notation:
+
+.. parsed-literal::
+
+   **kernel {**
+       data = <...encrypted kernel data...>;
+       **data-size-unciphered = <...size of the unencrypted kernel...>;**
+       **type = "kernel";**
+       **arch = "arm64";**
+       **os = "linux";**
+       **compression = "none";**
+       **load = <0x40000000>;**
+       **entry = <0x40000000>;**
+       **hash-1 {**
+           **algo = "sha256";**
+           **value = <...32-byte SHA-256 digest of the encrypted data...>;**
+       **};**
+       **cipher {**
+           **algo = "aes256";**
+           **key-name-hint = "kernel-key";**
+           **iv = <...16-byte IV generated by the producer...>;**
+       **};**
+   **};**
+
+The strings-block region must also cover the property names
+``data-size-unciphered``, ``key-name-hint`` and ``iv``, since hashed nodes now
+use them.
+
+Key points to note:
+
+- The ciphertext in ``data`` is excluded, as before. It is protected by
+  ``hash-1``, whose digest is computed over the encrypted data.
+- ``data-size-unciphered`` is hashed, since it is not one of the excluded data
+  properties and the image hash does not cover it.
+- Every property of the ``cipher`` node is hashed, including the generated
+  ``iv``, so none of the values that control decryption can be changed
+  without invalidating the signature.
 
 .. sectionauthor:: Simon Glass <sjg@chromium.org>
