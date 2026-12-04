@@ -19,3 +19,7 @@ References
    https://www.freedesktop.org/software/systemd/man/latest/os-release.html
 .. [UEFI] Unified Extensible Firmware Interface (UEFI) Specification
    https://uefi.org/specifications
+.. [RFC3161] Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP)
+   https://www.rfc-editor.org/rfc/rfc3161
+.. [RFC5652] Cryptographic Message Syntax (CMS)
+   https://www.rfc-editor.org/rfc/rfc5652

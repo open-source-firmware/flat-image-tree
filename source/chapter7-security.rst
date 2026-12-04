@@ -108,7 +108,111 @@ The bootloader verifies a configuration as follows:
    described in :ref:`verity-usage`, delegating integrity verification to the
    kernel's dm-verity target at mount time.
 
-If any step fails, the configuration must be rejected.
+If any step fails, the configuration must be rejected. When the
+bootloader enforces timestamp verification, a verifier performs additional
+checks; see `Temporal proof via RFC 3161 countersignature`_ below.
+
+.. _tsa-countersignature:
+
+Temporal proof via RFC 3161 countersignature
+---------------------------------------------
+
+Key revocation is normally binary: a verifier either trusts a signing key
+or it does not, and every image signed with a revoked key becomes
+unverifiable, including images produced before the key was revoked --
+whether the reason was compromise, leak, or the signer simply losing
+access to it.
+
+A signature node may carry a ``timestamp-auth-token`` property (see
+:ref:`chapter-source-file-format`): a DER-encoded RFC 3161 [RFC3161]_
+``TimeStampToken`` that countersigns ``value``. Each signature node
+carries its own token. This token must be issued by a timestamp authority,
+a role distinct from the image signer: RFC 3161 section 2.3 requires the
+key behind it to belong to a certificate carrying the ``id-kp-timeStamping``
+Extended Key Usage, marked critical, and used for no other purpose, so a
+timestamp authority key can never also be a valid image-signing key.
+
+When the bootloader enforces timestamp verification, its key store must
+associate a validity window with each signing key, given by two properties
+associated with the key in the key store, ``not-before`` and
+``not-after``, each a 64-bit UNIX time. How the key store is provisioned
+is out of scope of this specification.
+The window is held only in the bootloader's key store and is never carried
+in the FIT. The only time value read from the image is
+``TSTInfo.genTime``, covered by the token signature. The token itself
+remains a CMS [RFC5652]_ ``SignedData`` structure.
+
+When the bootloader enforces timestamp verification, a verifier performs
+the following checks in addition to `Verification procedure`_:
+
+#. The signature node shall carry a ``timestamp-auth-token``. As with the
+   signature itself, enforcement is a bootloader policy, not a property of
+   the image: if the bootloader enforces the check and the FIT supplies no
+   token, boot fails with "missing token". Verifiers that predate this
+   feature are unaffected.
+#. Parse ``timestamp-auth-token`` as a CMS [RFC5652]_ ``SignedData``
+   structure and verify that ``TSTInfo.messageImprint`` matches ``value``
+   hashed with the algorithm named in ``messageImprint.hashAlgorithm``.
+   This hash must be at least as strong as the hash used by the
+   signature; SHA-1 and MD5 are rejected.
+#. ``TSTInfo.policy`` carries the timestamp authority OID. Each OID maps to
+   exactly one timestamp authority key in the key store; if no key matches
+   the OID the token is rejected. Otherwise verify the token's CMS
+   signature with that key.
+#. Reject if ``TSTInfo.genTime`` falls outside the signing key's validity
+   window.
+
+An operator revokes a key by setting its ``not-after`` to the time trust in
+the key ended: images stamped inside the window keep verifying; images
+produced with the key afterwards do not. The ``not-before`` bound
+similarly rejects a token backdated to before the key existed.
+
+An attacker holding a compromised key can still produce accepted images
+until the key store is updated with the new ``not-after``; this window is
+unavoidable. Once the compromise is known, ``not-after`` is set to just
+before it and the updated key store is delivered with the next bootloader
+update.
+
+Example
+~~~~~~~
+
+.. code-block:: devicetree
+
+   signature {
+       key-toto {
+           key-name-hint = "toto";
+           not-before = /bits/ 64 <1672531200>;
+           not-after  = /bits/ 64 <1710460800>;
+       };
+       key-titi {
+           key-name-hint = "titi";
+           not-before = /bits/ 64 <1704067200>;
+           not-after  = /bits/ 64 <1798675200>;
+       };
+       timestamp-authority-1 {
+           oid = "1.3.6.1.4.1.XXXXX.1";
+           not-before = /bits/ 64 <1640995200>;
+           not-after  = /bits/ 64 <1956528000>;
+       };
+   };
+
+.. list-table::
+   :header-rows: 1
+
+   * - Image
+     - Result
+   * - Signed with toto, ``genTime`` inside its window (factory or rollback)
+     - Accepted
+   * - Signed with toto after ``not-after``
+     - Rejected
+   * - Signed with toto, token removed
+     - Rejected
+   * - Signed with titi, ``genTime`` inside its window
+     - Accepted
+   * - Token imprint does not match ``value``
+     - Rejected
+   * - Token OID not in the key store
+     - Rejected
 
 .. _hash_contents:
 
