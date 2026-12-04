@@ -603,6 +603,15 @@ padding
     The padding algorithm, it may be pkcs-1.5 or pss,
     if no value is provided we assume pkcs-1.5
 
+timestamp-auth-token
+    An optional RFC 3161 [RFC3161]_ ``TimeStampToken``, DER-encoded, that
+    countersigns this node's ``value`` using a timestamp authority key
+    independent of the image signing key. Each signature node carries its
+    own token. The property is added after signing and must not alter the
+    part of the string table covered by the signature. A verifier that
+    does not implement the checks below ignores it. See
+    :ref:`chapter-security` for the verification procedure.
+
 
 .. index:: dm-verity nodes
 
@@ -1387,6 +1396,15 @@ comment
 padding
     The padding algorithm, it may be pkcs-1.5 or pss,
     if no value is provided we assume pkcs-1.5
+
+timestamp-auth-token
+    An optional RFC 3161 [RFC3161]_ ``TimeStampToken``, DER-encoded, that
+    countersigns this node's ``value`` using a timestamp authority key
+    independent of the image signing key. Each signature node carries its
+    own token. The property is added after signing and must not alter the
+    part of the string table covered by the signature. A verifier that
+    does not implement the checks below ignores it. See
+    :ref:`chapter-security` for the verification procedure.
 
 
 .. sectionauthor:: Marian Balakowicz <m8@semihalf.com>
